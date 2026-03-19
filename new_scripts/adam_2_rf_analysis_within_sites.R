@@ -195,9 +195,10 @@ for(i in 1:length(sytes)){
   }else{print('skipped')}
 }
 
-save(rs_obj, file = "within_site_rf.rda")
+save(by_site_list, file = "within_site_rfs.rda")
 
 # importance plot ==============================================================
+load("within_site_rfs.rda")
 
 pfw <- lapply(by_site_list, get_impz) |>
   bind_rows()|>
@@ -226,14 +227,16 @@ pfw <- lapply(by_site_list, get_impz) |>
   ggtitle("Within Sites") +
   scale_fill_brewer(palette = "Dark2") +
   theme_bw() +
+  scale_x_continuous(breaks = pretty_breaks(n=3)) +
+  xlab('Permutational Importance') +
   theme(axis.title.y = element_blank(),
-        axis.text.x = element_blank(),
-        axis.title.x = element_blank(),
-        axis.ticks.x = element_blank(),
+        # axis.text.x = element_blank(),
+        # axis.title.x = element_blank(),
+        # axis.ticks.x = element_blank(),
         legend.position = 'none',
         legend.title = element_blank(),
         legend.background = element_rect(fill = NA),
-        legend.justification = c(1,0))
+        legend.justification = c(1,0));pfw
 
 ggsave("output/within_site_importance.png", width = 7, height = 7)
 

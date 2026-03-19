@@ -217,11 +217,13 @@ pf <- df_imp |>
   facet_wrap(~respo, scales = 'free_x') +
   scale_fill_brewer(palette = "Dark2") +
   ggtitle("Among Sites") +
+  xlab('Permutational Importance') +
+  scale_x_continuous(breaks = pretty_breaks(n=3)) +
   theme_bw()+
   theme(axis.title.y = element_blank(),
-        axis.text.x = element_blank(),
-        axis.title.x = element_blank(),
-        axis.ticks.x = element_blank(),
+        # axis.text.x = element_blank(),
+        # axis.title.x = element_blank(),
+        # axis.ticks.x = element_blank(),
         legend.position = c(.99,0.01),
         legend.title = element_blank(),
         legend.background = element_rect(fill = NA),
