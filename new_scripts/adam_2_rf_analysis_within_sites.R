@@ -8,7 +8,7 @@ library(tidymodels)
 library(pdp)
 library(ggpubr)
 library(ggrepel)
-library(topomicro)
+# library(topomicro)
 library(purrr)
 
 
@@ -175,7 +175,7 @@ for(i in 1:length(sytes)){
   dddd <- drf |> dplyr::filter(site == syte)
   print(nrow(dddd))
   if(nrow(dddd) > 30){
-    rs_obj <- group_vfold_cv(dddd, group = plotID, v=10)
+    rs_obj <- group_vfold_cv(dddd, group = plotID, v=5)
     
     rs_obj$fits_pi <- map(rs_obj$splits, fit_mods_c, mod_form_pi)
     rs_obj$fits_ii <- map(rs_obj$splits, fit_mods_r, mod_form_ii)
@@ -195,10 +195,11 @@ for(i in 1:length(sytes)){
   }else{print('skipped')}
 }
 
-save(by_site_list, file = "within_site_rfs.rda")
+save(by_site_list, file = "within_site_rfs_5fold.rda")
 
 # importance plot ==============================================================
 load("within_site_rfs.rda")
+load("within_site_rfs_5fold.rda")
 
 pfw <- lapply(by_site_list, get_impz) |>
   bind_rows()|>
@@ -210,17 +211,21 @@ pfw <- lapply(by_site_list, get_impz) |>
   mutate(cat = lut_vars[var],
          cat = forcats::fct_relevel(cat, c("Climate", "Site", "Structure", "Community")),
          var = ifelse(var == "folded_aspect", 'aspect', var),
-         var = ifelse(var == "mean.max.canopy.ht", 'max_ht', var),
+         var = ifelse(var == "tmin", 'Tmin', var),
+         var = ifelse(var == "tmax", 'Tmax', var),
+         var = ifelse(var == "minelev", 'Elevation', var),
+         var = ifelse(var == "mean.max.canopy.ht", 'Max Height', var),
          var = ifelse(var == "deepgap.fraction", 'dgf', var),
-         var = ifelse(var == 'nspp_native', "N. Rich", var),
-         var = ifelse(var == 'shannon_native', "N. Div", var),
-         var = ifelse(var == 'days_since_change', "TSC", var),
-         var = ifelse(nchar(var) == 3, str_to_upper(var), var),
+         var = ifelse(var == 'nspp_native', "N Rich", var),
+         var = ifelse(var == 'days_since_change', 'TSC', var),
+         var = ifelse(var == 'shannon_native', "N Div", var),
+         var = ifelse(nchar(var) == 3, str_to_upper(var), str_to_title(var)),
+         var = ifelse(var == "Vertcv", 'Vert CV', var),
          var = fct_reorder2(var, mean, cat))|>
   dplyr::mutate(respo = str_replace_all(respo, "A\\.", "E."),
                 respo = str_replace_all(respo, "B\\.", "F."),
                 respo = str_replace_all(respo, "C\\.", "G.") |>
-                  str_replace_all("Abundance", "Cover")) |>
+                  str_replace_all("Cover", "Abundance")) |>
   ggplot(aes(y=var)) +
   geom_bar(aes(x=mean, fill = cat), stat= 'identity' , color = 'black') +
   facet_wrap(~respo, scales = 'free_x', nrow =1, ncol=3) +
@@ -242,10 +247,19 @@ ggsave("output/within_site_importance.png", width = 7, height = 7)
 
 # r2 plot ======================================================================
 
-p_r2w <- lapply(by_site_list, get_r2z) |>
+d_r2w <- lapply(by_site_list, get_r2z) |>
   bind_rows() |>
   na.omit()|>
-  mutate(panel = 'H. Accuracy') |>
+  mutate(panel = 'H. Accuracy')
+
+summary_r2w <- d_r2w |>
+  group_by(respo, metric) |>
+  summarise(mean = mean(est),
+            sd = sd(est)) |>
+  ungroup()
+
+
+p_r2w <- d_r2w |>
   ggplot(aes(x=respo, y=est, fill = metric)) +
   geom_boxplot() +
   facet_wrap(~panel) +
@@ -261,7 +275,7 @@ p_r2w <- lapply(by_site_list, get_r2z) |>
 
 
 ggarrange(pfw, p_r2w, ncol = 2, nrow = 1, widths = c(3,1)) 
-ggsave("output/new_imp_fig_bottom.png", width =9, height = 4, bg = 'white')
+ggsave("output/new_imp_fig_bottom.png", width =10, height = 4, bg = 'white')
 
 # getting the pdps =============================================================
 
@@ -308,7 +322,7 @@ lapply(pdplist, function(x)dplyr::mutate(x, value = as.numeric(value))) |>
 
 pdp_df <- read_csv('data/pdp_df_new_bysite.csv') |> 
   mutate(response = case_when(
-    response == 'ii' ~ 'Rel. Cover NN',
+    response == 'ii' ~ 'Rel. Abundance NN',
     response == 'ir' ~ 'Rel. Richness NN',
     response == 'pi' ~ "P(Invasion)"),
     type = lut_vars[name])
@@ -317,30 +331,34 @@ pdp_df <- read_csv('data/pdp_df_new_bysite.csv') |>
 
 pdp_df |>
   group_by(site, rep, name, response) |>
-  mutate(value = scale(value),
-         yhat = scale (yhat)) |>
+  mutate(value = scale(value),yhat = scale (yhat),
+         ) |>
   na.omit() |>
   filter(name %in% c('rumple', 'entropy', 'nspp_native', 'mean.max.canopy.ht')) |>
   mutate(name = case_when(
     name == 'rumple' ~ 'Rumple',
     name == 'entropy' ~ 'Entropy',
     name == 'nspp_native' ~ "Native Richness",
-    name == 'mean.max.canopy.ht' ~ "Canopy Height")) |>
+    name == 'mean.max.canopy.ht' ~ "Max Canopy Height")) |>
   ggplot(aes(x=value, y=yhat)) +
-  geom_line(aes(color = name, 
-                group = paste(name,rep)),
-            alpha = 0.75) +
-  # geom_smooth(#method = 'lm',
-  #   aes(color = name)) +
-  facet_grid(response~site, scales = 'free') +
+  geom_line(aes(#color = site, 
+                group = paste(site,rep)),
+            alpha = 0.05) +
+  geom_smooth(#method = 'lm',
+     #aes(color = name)
+     color = 'red', se=F) +
+  geom_hline(yintercept = 0, lty = 3) +
+  facet_grid(response~name, scales = 'free') +
   scale_color_brewer(palette = "Set1") +
-  ylab("Prediction (Scaled Values)") +
-  xlab("Scaled Values") +
+  ylab("Predicted Response (Scaled Values)") +
+  xlab("Predictor Variable (Scaled Values)") +
+  scale_y_continuous(limits = c(-3, 3)) +
   theme_bw() +
-  theme(axis.text = element_blank(),
+  ggtitle('Within Sites') +
+  theme(#axis.text = element_blank(),
         legend.title = element_blank(),
         axis.ticks = element_blank(),
         legend.position = 'bottom',#' c(.95,0.05),
         legend.justification = c(.95,0.05))
-ggsave(filename = 'output/within_site_pdps.png', width = 10, height = 5, bg = 'white')
+ggsave(filename = 'output/within_site_pdps.png', width = 8, height = 6, bg = 'white')
 

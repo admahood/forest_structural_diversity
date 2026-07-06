@@ -1,3 +1,6 @@
+.libPaths(c("/users/mahoodal/ondemand/r_pkgs", .libPaths())) # this directory must already exist
+libpath <- '/users/mahoodal/ondemand/r_pkgs'
+
 # trying to do a good random forest analysis
 library(tidyverse)
 library(ranger)
@@ -8,7 +11,7 @@ library(tidymodels)
 library(pdp)
 library(ggpubr)
 library(ggrepel)
-library(topomicro)
+# library(topomicro)
 library(purrr)
 
 
@@ -171,12 +174,20 @@ rs_obj$results_ir <- map(rs_obj$splits, holdout_results_r, mod_form_ir)
 
 # load("data/rs_obj.rda")
 
-p_r2 <- bind_rows(
+d_r2 <- bind_rows(
   rs_obj$results_ii |> bind_rows() |> dplyr::select(est = .estimate) |> mutate(respo = "C. RANN", metric = 'R2'),
   rs_obj$results_ir |> bind_rows() |> dplyr::select(est = .estimate) |> mutate(respo = "B. RRNN", metric = 'R2'),
   # rs_obj$results_nr |> bind_rows() |> dplyr::select(est = .estimate) |> mutate(respo = "D. NR", metric = 'R2'),
   # rs_obj$results_sn |> bind_rows() |> dplyr::select(est = .estimate) |> mutate(respo = "E. ND", metric = 'R2'),
-  rs_obj$results_pi |> bind_rows() |> dplyr::select(est = .estimate) |> mutate(respo = "A. P(I)", metric = 'Acc.')) |>
+  rs_obj$results_pi |> bind_rows() |> dplyr::select(est = .estimate) |> mutate(respo = "A. P(I)", metric = 'Acc.')) 
+
+summary_r2 <- d_r2 |>
+  group_by(respo, metric) |>
+  summarise(mean = mean(est),
+            sd = sd(est)) |>
+  ungroup()
+
+p_r2 <- d_r2 |>
   mutate(panel = 'D. Accuracy') |>
   ggplot(aes(x=respo, y=est, fill = metric)) +
   geom_boxplot() +
@@ -203,12 +214,16 @@ df_imp <- rs_obj$imps_pi |>  bind_rows() |> mutate(respo = 'A. P(Invasion)') |>
   mutate(cat = lut_vars[var],
          cat = forcats::fct_relevel(cat, c("Climate", "Site", "Structure", "Community")),
          var = ifelse(var == "folded_aspect", 'aspect', var),
-         var = ifelse(var == "mean.max.canopy.ht", 'max_ht', var),
+         var = ifelse(var == "tmin", 'Tmin', var),
+         var = ifelse(var == "tmax", 'Tmax', var),
+         var = ifelse(var == "minelev", 'Elevation', var),
+         var = ifelse(var == "mean.max.canopy.ht", 'Max Height', var),
          var = ifelse(var == "deepgap.fraction", 'dgf', var),
-         var = ifelse(var == 'nspp_native', "N. Rich", var),
+         var = ifelse(var == 'nspp_native', "N Rich", var),
          var = ifelse(var == 'days_since_change', 'TSC', var),
-         var = ifelse(var == 'shannon_native', "N. Div", var),
-         var = ifelse(nchar(var) == 3, str_to_upper(var), var),
+         var = ifelse(var == 'shannon_native', "N Div", var),
+         var = ifelse(nchar(var) == 3, str_to_upper(var), str_to_title(var)),
+         var = ifelse(var == "Vertcv", 'Vert CV', var),
          var = fct_reorder2(var, mean, cat))
 
 pf <- df_imp |>
@@ -297,6 +312,50 @@ pdp_df <- lapply(pdplist, function(x)dplyr::mutate(x, value = as.numeric(value))
     response == 'ir' ~ 'Invasion Rate',
     response == 'pi' ~ "P(Invasion)"),
     type = lut_vars[name])
+
+# do it from csv ===========================================================
+
+pdp_df <- read_csv('data/pdp_df_new.csv') |> 
+  mutate(response = case_when(
+    response == 'ii' ~ 'Rel. Abundance NN',
+    response == 'ir' ~ 'Rel. Richness NN',
+    response == 'pi' ~ "P(Invasion)"),
+    type = lut_vars[name])
+
+# plotting the pdps ============================================================
+
+pdp_df |>
+  group_by(rep, name, response) |>
+  mutate(value = scale(value),yhat = scale (yhat),
+  ) |>
+  na.omit() |>
+  filter(name %in% c('rumple', 'entropy', 'nspp_native', 'mean.max.canopy.ht')) |>
+  mutate(name = case_when(
+    name == 'rumple' ~ 'Rumple',
+    name == 'entropy' ~ 'Entropy',
+    name == 'nspp_native' ~ "Native Richness",
+    name == 'mean.max.canopy.ht' ~ "Max Canopy Height")) |>
+  ggplot(aes(x=value, y=yhat)) +
+  geom_line(aes(#color = site, 
+    group = paste(rep)),
+    alpha = 0.55) +
+  geom_smooth(#method = 'lm',
+    #aes(color = name)
+    color = 'red', se=F) +
+  # geom_hline(yintercept = 0, lty = 3) +
+  facet_grid(response~name, scales = 'free') +
+  scale_color_brewer(palette = "Set1") +
+  ylab("Predicted Response (Scaled Values)") +
+  xlab("Predictor Variable (Scaled Values)") +
+  # scale_y_continuous(limits = c(-3, 3)) +
+  theme_bw() +
+  ggtitle('Among Sites') +
+  theme(#axis.text = element_blank(),
+    legend.title = element_blank(),
+    axis.ticks = element_blank(),
+    legend.position = 'bottom',#' c(.95,0.05),
+    legend.justification = c(.95,0.05))
+ggsave(filename = 'output/among_site_pdps.png', width = 8, height = 6, bg = 'white')
 
 # rumple entropy height nspp native ============================================
 
