@@ -8,12 +8,13 @@ library(ranger)
 library(sf)
 library(terra)
 library(tidymodels)
+library(mlr)
 library(pdp)
 library(ggpubr)
 library(ggrepel)
 # library(topomicro)
 library(purrr)
-
+library(tuneRanger)
 
 lut_vars <- c("mean.max.canopy.ht"="Structure",
               "rumple"="Structure",
@@ -90,24 +91,69 @@ resp <- c("rel_cover_exotic","rer", 'i_cat')
 
 # big random forest function ===================================================
 
-
 drf <- d |>
+  dplyr::select(plotID, site,i_cat, all_of(predlist), rer, rel_cover_exotic) |>
+  dplyr::mutate(i_cat = ifelse(i_cat == '1', 1, 0)) |>
+  dplyr::group_by(plotID, site) |>
+  dplyr::summarise_all(mean, na.rm=T) |>
+  dplyr::ungroup() |>
+  dplyr::mutate(i_cat = ifelse(i_cat > 0, 1, 0) |> as.factor()) |>
   na.omit()
   # dplyr::select(-days_since_change)
 
+# parameter tuning =============================================================
+if(!file.exists('output/hyperparameters.rda')){
+  pi_task <- makeClassifTask(data = drf |> dplyr::select(i_cat, all_of(predlist)),
+                                                       target = 'i_cat')
+  # estimateTimeTuneRanger(pi_task)
+  pi_res = tuneRanger(pi_task, measure = list(multiclass.brier), num.trees = 1000, 
+                   num.threads = 2, iters = 70, save.file.path = NULL)
+  pip <- pi_res$recommended.pars
+  
+  # invasion rate
+  ir_task <- makeRegrTask(data = drf |> dplyr::select(rer, all_of(predlist)),
+                             target = 'rer')
+  # estimateTimeTuneRanger(ir_task)
+  ir_res = tuneRanger(ir_task, num.trees = 1000, 
+                      num.threads = 2, iters = 70, save.file.path = NULL)
+  pir <- ir_res$recommended.pars
+  # invasion impact
+  ii_task <- makeRegrTask(data = drf |> dplyr::select(rel_cover_exotic, all_of(predlist)),
+                             target = 'rel_cover_exotic')
+  # estimateTimeTuneRanger(ii_task)
+  ii_res = tuneRanger(ii_task, num.trees = 1000, 
+                      num.threads = 2, iters = 70, save.file.path = NULL)
+  iip <- ii_res$recommended.pars
+  
+  save(pip, pir, iip, file = 'output/hyperparameters.rda')
+  }else{
+  load('output/hyperparameters.rda')
+}
 
+# hyperparameter table
+bind_rows(
+  iip |> as_tibble() |> dplyr::select(1:3) |> mutate(mod = 'RANN'),
+  pir |> as_tibble()|> dplyr::select(1:3) |> mutate(mod = 'RRNN'),
+  pip |> as_tibble()|> dplyr::select(1:3) |> mutate(mod = 'Invasion')
+)|> write_csv('output/hyperparamters_among_site.csv')
+
+# setting formulas =============================================================
 mod_form_pi <- as.formula(paste("i_cat ~", paste(predlist, collapse = " + ")))
 mod_form_ir <- as.formula(paste("rer ~", paste(predlist, collapse = " + ")))
 mod_form_ii <- as.formula(paste("rel_cover_exotic ~", paste(predlist, collapse = " + ")))
 
+# splitting data ===============================================================
 rs_obj <- group_vfold_cv(drf, group = plotID,v=10 )
 
-# rs_obj$splits
+# defining functions ===========================================================
 
 holdout_results_pi <- function(splits, mod_form){
   rf_fit <-
-    rand_forest(trees = 1500) %>%
-    set_engine("ranger") %>%
+    rand_forest(trees = 5000, 
+                min_n = pip$min.node.size,
+                mtry = pip$mtry) %>%
+    set_engine("ranger") |>
+    set_args(sample.fraction = pip$sample.fraction) %>%
     set_mode("classification") %>%
     fit(formula = mod_form, data = analysis(splits))
   
@@ -117,11 +163,34 @@ holdout_results_pi <- function(splits, mod_form){
   acc
 }
 
-holdout_results_r <- function(splits, mod_form){
+holdout_results_rr <- function(splits, mod_form){
   rf_fit <-
-    rand_forest(trees = 1500) %>%
+    rand_forest(trees = 5000, 
+               mtry = pir$mtry, 
+               min_n = pir$min.node.size) %>%
     set_engine("ranger") %>%
     set_mode("regression") %>%
+    set_args(sample.fraction = pir$sample.fraction) |>
+    fit(formula = mod_form, data = analysis(splits))
+  
+  holdout <- assessment(splits)
+  res <- broom::augment(rf_fit, new_data = holdout)
+  rsq <- yardstick::rsq(res, truth = as.character(mod_form)[2], .pred)
+  
+  
+  # Return the assessment data set with the additional columns
+  rsq
+}
+
+
+holdout_results_ri <- function(splits, mod_form){
+  rf_fit <-
+    rand_forest(trees = 5000,
+                mtry = iip$mtry,
+                min_n = iip$min.node.size) %>%
+    set_engine("ranger") %>%
+    set_mode("regression") %>%
+    set_args(sample.fraction = iip$sample.fraction) |>
     fit(formula = mod_form, data = analysis(splits))
   
   holdout <- assessment(splits)
@@ -135,19 +204,36 @@ holdout_results_r <- function(splits, mod_form){
 
 fit_mods_c <- function(splits, mod_form){
   rf_mod <- 
-    rand_forest(trees = 1500) %>% 
+    rand_forest(trees = 5000, 
+                min_n = pip$min.node.size) %>% 
     set_engine("ranger", importance = 'permutation') %>% 
-    set_mode("classification")
+    set_mode("classification")|>
+    set_args(mtry = pip$mtry,
+             sample.fraction = pip$sample.fraction)
   rf_fit <- 
     rf_mod %>% 
     fit(mod_form, data = analysis(splits))
 }
-
-fit_mods_r <- function(splits, mod_form){
+fit_mods_rr <- function(splits, mod_form){
   rf_mod <- 
-    rand_forest(trees = 1500) %>% 
+    rand_forest(trees = 5000, 
+             min_n = pir$min.node.size) %>% 
     set_engine("ranger", importance = 'permutation') %>% 
-    set_mode("regression")
+    set_mode("regression") |>
+    set_args(mtry = pir$mtry,
+             sample.fraction = pir$sample.fraction)
+  rf_fit <- 
+    rf_mod %>% 
+    fit(mod_form, data = analysis(splits))
+}
+fit_mods_ri <- function(splits, mod_form){
+  rf_mod <- 
+    rand_forest(trees = 5000, 
+             min_n = iip$min.node.size) %>% 
+    set_engine("ranger", importance = 'permutation') %>% 
+    set_mode("regression") |>
+    set_args(mtry = iip$mtry,
+             sample.fraction = iip$sample.fraction)
   rf_fit <- 
     rf_mod %>% 
     fit(mod_form, data = analysis(splits))
@@ -157,9 +243,10 @@ get_imps <- function(fit) {
   as_tibble(fit$fit$variable.importance, rownames = 'var')
 }
 
+# doing the stuff= =============================================================
 rs_obj$fits_pi <- map(rs_obj$splits, fit_mods_c, mod_form_pi)
-rs_obj$fits_ii <- map(rs_obj$splits, fit_mods_r, mod_form_ii)
-rs_obj$fits_ir <- map(rs_obj$splits, fit_mods_r, mod_form_ir)
+rs_obj$fits_ii <- map(rs_obj$splits, fit_mods_ri, mod_form_ii)
+rs_obj$fits_ir <- map(rs_obj$splits, fit_mods_rr, mod_form_ir)
 
 
 rs_obj$imps_pi <- map(rs_obj$fits_pi, get_imps)
@@ -167,9 +254,10 @@ rs_obj$imps_ii <- map(rs_obj$fits_ii, get_imps)
 rs_obj$imps_ir <- map(rs_obj$fits_ir, get_imps)
 
 rs_obj$results_pi <- map(rs_obj$splits, holdout_results_pi, mod_form_pi)
-rs_obj$results_ii <- map(rs_obj$splits, holdout_results_r, mod_form_ii)
-rs_obj$results_ir <- map(rs_obj$splits, holdout_results_r, mod_form_ir)
+rs_obj$results_ii <- map(rs_obj$splits, holdout_results_ri, mod_form_ii)
+rs_obj$results_ir <- map(rs_obj$splits, holdout_results_rr, mod_form_ir)
 
+save(rs_obj, file = 'data/rs_obj_n504.rda')
 # save(rs_obj, file = 'data/rs_obj.rda')
 
 # load("data/rs_obj.rda")
@@ -253,7 +341,7 @@ ggsave("output/among_sites_imp_fig.png", width =10, height = 5, bg = 'white')
 
 # pdps - doing a loop
 
-load('data/rs_obj.rda')
+load('data/rs_obj_n504.rda')
 rf_fit <- list()
 pdplist <- list()
 cc <- 1
@@ -286,7 +374,7 @@ for(i in 1:nrow(rs_obj)){
 
 lapply(pdplist, function(x)dplyr::mutate(x, value = as.numeric(value))) |>
   bind_rows() |>
-  write_csv('data/pdp_df_new.csv')
+  write_csv('data/pdp_df_new_n504.csv')
 
 lapply(pdplist, function(x)dplyr::mutate(x, value = as.numeric(value))) |>
   bind_rows() |>
@@ -315,7 +403,7 @@ pdp_df <- lapply(pdplist, function(x)dplyr::mutate(x, value = as.numeric(value))
 
 # do it from csv ===========================================================
 
-pdp_df <- read_csv('data/pdp_df_new.csv') |> 
+pdp_df <- read_csv('data/pdp_df_new_n504.csv') |> 
   mutate(response = case_when(
     response == 'ii' ~ 'Rel. Abundance NN',
     response == 'ir' ~ 'Rel. Richness NN',

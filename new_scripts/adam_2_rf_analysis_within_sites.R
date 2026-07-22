@@ -67,6 +67,7 @@ d <- read_csv('data/data_with_climate_norms.csv') |>
   mutate(i_cat = as.factor(i_cat)) |>
   dplyr::select(-days_since_change)
 
+hyperparams <- read_csv('output/hyperparamters_among_site.csv')
 
 # get rid of some sites
 
@@ -84,9 +85,22 @@ resp <- c("rel_cover_exotic","rer", 'i_cat')
 
 # big random forest function ===================================================
 
-
 drf <- d |>
-  na.omit()
+  dplyr::select(plotID, site, domainID, i_cat, all_of(predlist), rer, rel_cover_exotic) |>
+  dplyr::mutate(i_cat = ifelse(i_cat == '1', 1, 0)) |>
+  dplyr::group_by(domainID, plotID, site) |>
+  dplyr::summarise_all(mean, na.rm=T) |>
+  dplyr::ungroup() |>
+  dplyr::mutate(i_cat = ifelse(i_cat > 0, 1, 0) |> as.factor()) |>
+  na.omit() #|>
+  # dplyr::mutate(domainID = case_when(domainID == "D02" ~ "D2_5_6",
+  #                                    domainID == "D05" ~ "D2_5_6",
+  #                                    domainID == "D06" ~ "D2_5_6",
+  #                                    domainID == "D10" ~ "D10_to_13",
+  #                                    domainID == "D11" ~ "D10_to_13",
+  #                                    domainID == "D12" ~ "D10_to_13",
+  #                                    domainID == "D13" ~ "D10_to_13",
+  #                                    TRUE ~ domainID))
   # dplyr::select(-days_since_change)
 
 
@@ -104,9 +118,11 @@ get_impz <- function(rs_obj){
 
 holdout_results_pi <- function(splits, mod_form){
   rf_fit <-
-    rand_forest(trees = 5000) %>%
+    rand_forest(trees = 5000,
+                mtry = 10, min_n = 3) %>%
     set_engine("ranger") %>%
     set_mode("classification") %>%
+    set_args(sample.fraction = 0.582) |>
     fit(formula = mod_form, data = analysis(splits))
   
   holdout <- assessment(splits)
@@ -115,11 +131,28 @@ holdout_results_pi <- function(splits, mod_form){
   acc
 }
 
-holdout_results_r <- function(splits, mod_form){
+holdout_results_rr <- function(splits, mod_form){
   rf_fit <-
-    rand_forest(trees = 5000) %>%
+    rand_forest(trees = 5000, mtry=11, min_n = 4) %>%
     set_engine("ranger") %>%
     set_mode("regression") %>%
+    set_args(sample.fraction = 0.793) |>
+    fit(formula = mod_form, data = analysis(splits))
+  
+  holdout <- assessment(splits)
+  res <- broom::augment(rf_fit, new_data = holdout)
+  rsq <- yardstick::rsq(res, truth = as.character(mod_form)[2], .pred)
+  
+  
+  # Return the assessment data set with the additional columns
+  rsq
+}
+holdout_results_ri <- function(splits, mod_form){
+  rf_fit <-
+    rand_forest(trees = 5000, mtry = 12, min_n=2) %>%
+    set_engine("ranger") %>%
+    set_mode("regression") %>%
+    set_args(sample.fraction = 0.874) |>
     fit(formula = mod_form, data = analysis(splits))
   
   holdout <- assessment(splits)
@@ -133,18 +166,30 @@ holdout_results_r <- function(splits, mod_form){
 
 fit_mods_c <- function(splits, mod_form){
   rf_mod <- 
-    rand_forest(trees = 5000) %>% 
+    rand_forest(trees = 5000, mtry = 10, min_n = 3) %>% 
     set_engine("ranger", importance = 'permutation') %>% 
+    set_args(sample.fraction = 0.582) |>
     set_mode("classification")
   rf_fit <- 
     rf_mod %>% 
     fit(mod_form, data = analysis(splits))
 }
 
-fit_mods_r <- function(splits, mod_form){
+fit_mods_rr <- function(splits, mod_form){
   rf_mod <- 
-    rand_forest(trees = 5000) %>% 
-    set_engine("ranger", importance = 'permutation') %>% 
+    rand_forest(trees = 5000, mtry = 11, min_n = 4) %>% 
+    set_engine("ranger", importance = 'permutation') |>
+    set_args(sample.fraction = 0.793) %>% 
+    set_mode("regression")
+  rf_fit <- 
+    rf_mod %>% 
+    fit(mod_form, data = analysis(splits))
+}
+fit_mods_ri <- function(splits, mod_form){
+  rf_mod <- 
+    rand_forest(trees = 5000, mtry = 12, min_n = 2) %>% 
+    set_engine("ranger", importance = 'permutation') |>
+    set_args(sample.fraction = 0.874) %>% 
     set_mode("regression")
   rf_fit <- 
     rf_mod %>% 
@@ -165,21 +210,23 @@ get_r2z <- function(rs_obj){
 
 by_site_list <- list()
 
-sytes <- unique(drf$site)
+sytes <- unique(drf$domainID)
 # sytes <- unique(drf$domainID)
 
+skiplist <- list()
+sksk <- 1
 c <- 1
 for(i in 1:length(sytes)){
   
   syte <- sytes[i]
-  dddd <- drf |> dplyr::filter(site == syte)
+  dddd <- drf |> dplyr::filter(domainID == syte)
   print(nrow(dddd))
   if(nrow(dddd) > 30){
-    rs_obj <- group_vfold_cv(dddd, group = plotID, v=5)
+    rs_obj <- group_vfold_cv(dddd, group = plotID, v=10)
     
     rs_obj$fits_pi <- map(rs_obj$splits, fit_mods_c, mod_form_pi)
-    rs_obj$fits_ii <- map(rs_obj$splits, fit_mods_r, mod_form_ii)
-    rs_obj$fits_ir <- map(rs_obj$splits, fit_mods_r, mod_form_ir)
+    rs_obj$fits_ii <- map(rs_obj$splits, fit_mods_ri, mod_form_ii)
+    rs_obj$fits_ir <- map(rs_obj$splits, fit_mods_rr, mod_form_ir)
     
     
     rs_obj$imps_pi <- map(rs_obj$fits_pi, get_imps)
@@ -187,19 +234,26 @@ for(i in 1:length(sytes)){
     rs_obj$imps_ir <- map(rs_obj$fits_ir, get_imps)
     
     rs_obj$results_pi <- map(rs_obj$splits, holdout_results_pi, mod_form_pi)
-    rs_obj$results_ii <- map(rs_obj$splits, holdout_results_r, mod_form_ii)
-    rs_obj$results_ir <- map(rs_obj$splits, holdout_results_r, mod_form_ir)
+    rs_obj$results_ii <- map(rs_obj$splits, holdout_results_ri, mod_form_ii)
+    rs_obj$results_ir <- map(rs_obj$splits, holdout_results_rr, mod_form_ir)
     
     by_site_list[[c]] <- rs_obj
     c <- c+1
-  }else{print('skipped')}
+  }else{
+    print('skipped')
+    skiplist[[sksk]] <- dddd
+    names(skiplist)[sksk] <- syte
+    sksk <- sksk+1
+    }
 }
 
-save(by_site_list, file = "within_site_rfs_5fold.rda")
+# save(by_site_list, file = "within_site_rfs_5fold.rda")
+save(by_site_list, file = "within_domain_rfs_10fold.rda")
 
 # importance plot ==============================================================
 load("within_site_rfs.rda")
 load("within_site_rfs_5fold.rda")
+load("within_site_rfs_10fold.rda")
 
 pfw <- lapply(by_site_list, get_impz) |>
   bind_rows()|>
@@ -229,7 +283,7 @@ pfw <- lapply(by_site_list, get_impz) |>
   ggplot(aes(y=var)) +
   geom_bar(aes(x=mean, fill = cat), stat= 'identity' , color = 'black') +
   facet_wrap(~respo, scales = 'free_x', nrow =1, ncol=3) +
-  ggtitle("Within Sites") +
+  ggtitle("Within Domains") +
   scale_fill_brewer(palette = "Dark2") +
   theme_bw() +
   scale_x_continuous(breaks = pretty_breaks(n=3)) +
@@ -275,7 +329,7 @@ p_r2w <- d_r2w |>
 
 
 ggarrange(pfw, p_r2w, ncol = 2, nrow = 1, widths = c(3,1)) 
-ggsave("output/new_imp_fig_bottom.png", width =10, height = 4, bg = 'white')
+ggsave("output/new_imp_fig_bottom.png", width =10, height = 5, bg = 'white')
 
 # getting the pdps =============================================================
 
@@ -292,7 +346,7 @@ for(bs in 1:length(by_site_list)){
     rf_fit$ii <- oooo$fits_ii[[i]]
     
     splits <- oooo$splits[[i]]
-    ssss <- analysis(splits) |> pull(site) |> unique()
+    ssss <- analysis(splits) |> pull(domainID) |> unique()
     for(j in 1:length(rf_fit)){
       preds <- predlist
       for(k in 1:length(preds)){
@@ -317,10 +371,10 @@ for(bs in 1:length(by_site_list)){
 # turning the result into a df =================================================
 lapply(pdplist, function(x)dplyr::mutate(x, value = as.numeric(value))) |>
   bind_rows() |>
-  write_csv('data/pdp_df_new_bysite.csv')
+  write_csv('data/pdp_df_new_bydomain.csv')
 
 
-pdp_df <- read_csv('data/pdp_df_new_bysite.csv') |> 
+pdp_df <- read_csv('data/pdp_df_new_bydomain.csv') |> 
   mutate(response = case_when(
     response == 'ii' ~ 'Rel. Abundance NN',
     response == 'ir' ~ 'Rel. Richness NN',
@@ -354,11 +408,11 @@ pdp_df |>
   xlab("Predictor Variable (Scaled Values)") +
   scale_y_continuous(limits = c(-3, 3)) +
   theme_bw() +
-  ggtitle('Within Sites') +
+  ggtitle('Within Domains') +
   theme(#axis.text = element_blank(),
         legend.title = element_blank(),
         axis.ticks = element_blank(),
         legend.position = 'bottom',#' c(.95,0.05),
         legend.justification = c(.95,0.05))
-ggsave(filename = 'output/within_site_pdps.png', width = 8, height = 6, bg = 'white')
+ggsave(filename = 'output/within_domain_pdps.png', width = 8, height = 6, bg = 'white')
 

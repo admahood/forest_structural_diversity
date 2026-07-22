@@ -3,7 +3,6 @@
 sapply(c('tidyverse', 'glmmTMB', 'performance', 'splines', 'ggeffects', 
          'ggrepel', 'broom.mixed', 'ggpubr'),
        library, character.only=T) |> invisible()
-
 # data input
 
 d <- read_csv('data/data_with_climate_norms.csv') |>

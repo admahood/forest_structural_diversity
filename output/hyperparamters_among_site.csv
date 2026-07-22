@@ -1,0 +1,4 @@
+mtry,min.node.size,sample.fraction,mod
+4,2,0.8310056009329777,RANN
+5,2,0.8942143752895606,RRNN
+6,4,0.7117184119054467,Invasion
