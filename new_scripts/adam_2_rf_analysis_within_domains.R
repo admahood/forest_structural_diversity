@@ -1,3 +1,8 @@
+pkg_dir <- "/scratch/project_2016646/r_pkgs"
+if(!dir.exists(pkg_dir)) dir.create(pkg_dir)
+.libPaths(c(pkg_dir, .libPaths()))
+libpath <- .libPaths()[1]
+
 # trying to do a good random forest analysis - within sites
 library(tidyverse)
 library(ranger)
@@ -92,16 +97,20 @@ drf <- d |>
   dplyr::summarise_all(mean, na.rm=T) |>
   dplyr::ungroup() |>
   dplyr::mutate(i_cat = ifelse(i_cat > 0, 1, 0) |> as.factor()) |>
-  na.omit() #|>
-  # dplyr::mutate(domainID = case_when(domainID == "D02" ~ "D2_5_6",
-  #                                    domainID == "D05" ~ "D2_5_6",
-  #                                    domainID == "D06" ~ "D2_5_6",
-  #                                    domainID == "D10" ~ "D10_to_13",
-  #                                    domainID == "D11" ~ "D10_to_13",
-  #                                    domainID == "D12" ~ "D10_to_13",
-  #                                    domainID == "D13" ~ "D10_to_13",
-  #                                    TRUE ~ domainID))
-  # dplyr::select(-days_since_change)
+  na.omit()
+
+# how many sites/domains/plots
+
+drf |>
+  dplyr::group_by(domainID) |>
+  dplyr::mutate(n_domain = n())|>
+  dplyr::ungroup() |>
+  dplyr::select(domainID, site, plotID, n_domain) |>
+  dplyr::group_by(domainID, site, n_domain) |>
+  dplyr::summarise(n_site=n()) |>
+  dplyr::ungroup()  |>
+  readr::write_csv('output/number_of_plots_rf.csv')
+
 
 
 mod_form_pi <- as.formula(paste("i_cat ~", paste(predlist, collapse = " + ")))
@@ -221,7 +230,7 @@ for(i in 1:length(sytes)){
   syte <- sytes[i]
   dddd <- drf |> dplyr::filter(domainID == syte)
   print(nrow(dddd))
-  if(nrow(dddd) > 30){
+  if(nrow(dddd) >= 30){
     rs_obj <- group_vfold_cv(dddd, group = plotID, v=10)
     
     rs_obj$fits_pi <- map(rs_obj$splits, fit_mods_c, mod_form_pi)

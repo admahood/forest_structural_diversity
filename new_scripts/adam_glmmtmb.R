@@ -52,16 +52,16 @@ mpi <- glmmTMB(i_cat ~ nspp_native + rumple + entropy + mean.max.canopy.ht + tma
                na.action = 'na.fail',
                data = d, family = 'binomial')
 
-MuMIn::dredge(mpi)
+# MuMIn::dredge(mpi)
 
-summary(mpi); car::Anova(mpi);performance::r2(mpi)
+summary(mpi); car::Anova(mpi);performance::r2(mpi, tolerance = 1e-9)
 performance::check_model(mpi)
 
 # Invasion Rate ================================================================
 mir <- glmmTMB(rer ~ nspp_native  + rumple + entropy + mean.max.canopy.ht + minelev +# tmax + #vai +#deepgap.fraction +# mat+map +#nlcd +
                  (1|site/plotID), 
                data = d,
-               ziformula = ~ 1 +
+               ziformula = ~ nspp_native + rumple + entropy + mean.max.canopy.ht + tmax +
                  (1|site/plotID),
                na.action = 'na.fail',
                family = beta_family())
@@ -78,7 +78,7 @@ mii <- glmmTMB(rel_cover_exotic ~ rumple + entropy + mean.max.canopy.ht + minele
                  nspp_native  + 
                  (1|site/plotID), 
                data = d,
-               ziformula = ~ 1 + # rumple + entropy + mean.max.canopy.ht + minelev +
+               ziformula = ~ 1 +nspp_native + rumple + entropy + mean.max.canopy.ht + tmax +
                  (1|site/plotID),
                na.action = 'na.fail',
                family = beta_family())
@@ -106,6 +106,15 @@ tidy(car::Anova(mii)) |>
   dplyr::select(resp, term, statistic, df, p.value, star) |>
   write_csv('output/glmm_tables.csv')
 
+lapply(list(mpi, mir, mii), performance::r2) |>
+  lapply(as.data.frame) |>
+  dplyr::bind_rows() |>
+  dplyr::mutate(model = c('Invasion', 'Rel. Richness NN', 'Rel. Abundance NN')) |>
+  dplyr::select(-optional) |>
+  dplyr::mutate_if(is.numeric, round, 3) |>
+  readr::write_csv('output/glmm_r2.csv')
+
+
 # make an effects plot =========================================================
 plot_row <- function(p_df, legend = F){
   p <- ggplot(p_df, aes(x=x, y = predicted)) +
@@ -126,7 +135,7 @@ p_df0 <- bind_rows(
     bind_rows() |> mutate(response = "P(Invasion)"),
   lapply(ggeffects::ggpredict(mir), as.data.frame) |> 
     bind_rows() |> mutate(response = "Rel. Richness NN"),
-  lapply(ggeffects::ggpredict(mpi), as.data.frame) |> 
+  lapply(ggeffects::ggpredict(mii), as.data.frame) |> 
     bind_rows() |> mutate(response = "Rel. Abundance NN")
 )
 
@@ -135,18 +144,6 @@ p_df <- p_df0 |>
     group %in% c('minelev', 'slo', 'asp', 'mat', 'tmax') ~ "Climate/Site",
     group %in% c('nspp_native') ~ "Community",
     str_sub(group,1,4) %in% c(c('rump', 'entr', 'mean')) ~ "Structure"),
-    # group = case_when(
-    #   group == 'cwd_z' ~ "CWD Z: Sample Year",
-    #   group == 'def_norm' ~ "CWD: 30-year Normal",
-    #   group == 'hli' ~ "Heat Load Index",
-    #   group == 'total_cover' ~ "Total Veg Cover",
-    #   group == 'tpa' ~ "Trees/ha",
-    #   group == 'fwd' ~ "Fine Woody Debris",
-    #   group == 'quadratic_mean_diameter' ~ "QMD",
-    #   group == 'slope' ~ "Slope",
-    #   group == 'ba_m2perha' ~ 'Basal Area (m2/ha)',
-    #   group == 'twi' ~ "TWI",
-    # #   group == 'def_z_trt' ~ "CWD Z: Year of Treatment"),
     predicted = ifelse(str_sub(response,1,8) %in% c("Invasion"), predicted * 100, predicted), # readjusting the beta 0/1 to percent
     conf.high = ifelse(str_sub(response,1,8) %in% c("Invasion"), conf.high  * 100, conf.high ),
     conf.low = ifelse(str_sub(response,1,8) %in% c("Invasion"), conf.low  * 100, conf.low ),
