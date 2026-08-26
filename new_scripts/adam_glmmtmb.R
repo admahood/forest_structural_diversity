@@ -1,6 +1,10 @@
 # glmm analysis 
+pkg_dir <- "/scratch/project_2016646/r_pkgs"
+if(!dir.exists(pkg_dir)) dir.create(pkg_dir)
+.libPaths(c(pkg_dir, .libPaths()))
+libpath <- .libPaths()[1]
 
-sapply(c('tidyverse', 'glmmTMB', 'performance', 'splines', 'ggeffects', 
+sapply(c('tidyverse', 'glmmTMB', 'performance', 'splines', 'ggeffects', 'splines',
          'ggrepel', 'broom.mixed', 'ggpubr'),
        library, character.only=T) |> invisible()
 # data input
@@ -58,11 +62,9 @@ summary(mpi); car::Anova(mpi);performance::r2(mpi, tolerance = 1e-9)
 performance::check_model(mpi)
 
 # Invasion Rate ================================================================
-mir <- glmmTMB(rer ~ nspp_native  + rumple + entropy + mean.max.canopy.ht + minelev +# tmax + #vai +#deepgap.fraction +# mat+map +#nlcd +
+mir <- glmmTMB(rer ~ nspp_native  + rumple + entropy + mean.max.canopy.ht + minelev + #nlcd +# tmax + #vai +#deepgap.fraction +# mat+map +#nlcd +
                  (1|site/plotID), 
-               data = d,
-               ziformula = ~ nspp_native + rumple + entropy + mean.max.canopy.ht + tmax +
-                 (1|site/plotID),
+               data = d |> dplyr::filter(rer>0),
                na.action = 'na.fail',
                family = beta_family())
 
@@ -77,9 +79,7 @@ DHARMa::simulateResiduals(mir, plot = TRUE)
 mii <- glmmTMB(rel_cover_exotic ~ rumple + entropy + mean.max.canopy.ht + minelev +#vai +#nlcd +
                  nspp_native  + 
                  (1|site/plotID), 
-               data = d,
-               ziformula = ~ 1 +nspp_native + rumple + entropy + mean.max.canopy.ht + tmax +
-                 (1|site/plotID),
+               data = d |> dplyr::filter(rel_cover_exotic > 0),
                na.action = 'na.fail',
                family = beta_family())
 
@@ -90,14 +90,11 @@ performance::check_overdispersion(mii)
 DHARMa::testDispersion(mii)
 DHARMa::simulateResiduals(mii, plot = TRUE)
 
-ggarrange(row_pi, row_ir, row_ii, nrow=3, ncol =1)
-ggsave(filename = 'output/glmmtmb_plots.png', width =8, height = 6, bg = 'white')
-
 # table of coefficients ========================================================
-tidy(car::Anova(mii)) |> 
-  mutate(resp = "RANN") |>
-  bind_rows(tidy(car::Anova(mir)) |> mutate(resp = "RRNN")) |>
-  bind_rows(tidy(car::Anova(mpi)) |> mutate(resp = "P(I)")) |>
+tidy(car::Anova(mpi, type = "III", component = 'cond')) |> 
+  mutate(resp = "P(I)") |>
+  bind_rows(tidy(car::Anova(mir, type = "III")) |> mutate(resp = "RRNN", component = 'cond')) |>
+  bind_rows(tidy(car::Anova(mii,type = "III")) |> mutate(resp = "RANN", component = 'cond')) |>
   mutate(star = ifelse(p.value < 0.01, ".", ""),
          star = ifelse(p.value < 0.05, '*', star),
          star = ifelse(p.value < 0.01, '**', star),

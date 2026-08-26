@@ -230,7 +230,7 @@ for(i in 1:length(sytes)){
   syte <- sytes[i]
   dddd <- drf |> dplyr::filter(domainID == syte)
   print(nrow(dddd))
-  if(nrow(dddd) >= 30){
+  if(nrow(dddd) >= 40){
     rs_obj <- group_vfold_cv(dddd, group = plotID, v=10)
     
     rs_obj$fits_pi <- map(rs_obj$splits, fit_mods_c, mod_form_pi)
@@ -257,12 +257,23 @@ for(i in 1:length(sytes)){
 }
 
 # save(by_site_list, file = "within_site_rfs_5fold.rda")
-save(by_site_list, file = "within_domain_rfs_10fold.rda")
+save(by_site_list, file = "within_domain_rfs_10fold_n40.rda")
 
 # importance plot ==============================================================
-load("within_site_rfs.rda")
-load("within_site_rfs_5fold.rda")
-load("within_site_rfs_10fold.rda")
+# load("within_site_rfs.rda")
+# load("within_site_rfs_5fold.rda")
+load("within_domain_rfs_10fold_n40.rda")
+
+domain_metrics <- d |>
+  dplyr::select(site = domainID, plotID, rer, rel_cover_exotic, invaded) |>
+  dplyr::mutate(invaded = ifelse(invaded == "invaded", 1, 0)) |>
+  dplyr::group_by(site) |>
+  dplyr::summarise(ir = mean(rer),
+                   ii = mean(rel_cover_exotic),
+                   pi = mean(invaded),
+                   n=length(unique(plotID))) |>
+  dplyr::mutate(inv = ifelse(pi < 0.25 , 'light invasion', 'invaded'))
+
 
 pfw <- lapply(by_site_list, get_impz) |>
   bind_rows()|>
@@ -285,14 +296,16 @@ pfw <- lapply(by_site_list, get_impz) |>
          var = ifelse(nchar(var) == 3, str_to_upper(var), str_to_title(var)),
          var = ifelse(var == "Vertcv", 'Vert CV', var),
          var = fct_reorder2(var, mean, cat))|>
-  dplyr::mutate(respo = str_replace_all(respo, "A\\.", "E."),
-                respo = str_replace_all(respo, "B\\.", "F."),
-                respo = str_replace_all(respo, "C\\.", "G.") |>
-                  str_replace_all("Cover", "Abundance")) |>
+  dplyr::mutate(respo = str_replace_all(respo, "A\\. ", ""),
+                respo = str_replace_all(respo, "B\\. ", ""),
+                respo = str_replace_all(respo, "C\\. ", "") |>
+                  str_replace_all("Cover", "Abundance") |>
+                  forcats::fct_relevel(c("P(Invasion)", 'Rel. Richness Non-Natives',
+                                         "Rel. Abundance Non-Natives"))) |>
   ggplot(aes(y=var)) +
   geom_bar(aes(x=mean, fill = cat), stat= 'identity' , color = 'black') +
   facet_wrap(~respo, scales = 'free_x', nrow =1, ncol=3) +
-  ggtitle("Within Domains") +
+  ggtitle("A. Variable Importance and Accuracy for Within-Domain Models") +
   scale_fill_brewer(palette = "Dark2") +
   theme_bw() +
   scale_x_continuous(breaks = pretty_breaks(n=3)) +
@@ -306,14 +319,14 @@ pfw <- lapply(by_site_list, get_impz) |>
         legend.background = element_rect(fill = NA),
         legend.justification = c(1,0));pfw
 
-ggsave("output/within_site_importance.png", width = 7, height = 7)
+# ggsave("output/within_site_importance.png", width = 7, height = 7)
 
 # r2 plot ======================================================================
 
 d_r2w <- lapply(by_site_list, get_r2z) |>
   bind_rows() |>
   na.omit()|>
-  mutate(panel = 'H. Accuracy')
+  mutate(panel = 'Accuracy')
 
 summary_r2w <- d_r2w |>
   group_by(respo, metric) |>
@@ -329,11 +342,13 @@ p_r2w <- d_r2w |>
   ggtitle("_") +
   theme_bw() + 
   ylab("Estimate") +
+  xlab("_") +
   scale_y_continuous(limits = c(0,1)) +
-  theme(axis.title = element_blank(),
+  theme(axis.title.y = element_blank(),
+        axis.title.x = element_text(color = 'white'),
         title = element_text(color = 'white'),
         legend.background = element_rect(fill=NA),
-        legend.position = 'none',
+        legend.position = c(0,0),
         legend.justification = c(0,0)); p_r2w
 
 
@@ -382,46 +397,61 @@ lapply(pdplist, function(x)dplyr::mutate(x, value = as.numeric(value))) |>
   bind_rows() |>
   write_csv('data/pdp_df_new_bydomain.csv')
 
+# get the invasion level by site/domain
 
-pdp_df <- read_csv('data/pdp_df_new_bydomain.csv') |> 
-  mutate(response = case_when(
+pdp_df <- readr::read_csv('data/pdp_df_new_bydomain.csv') |> 
+  dplyr::mutate(response = case_when(
     response == 'ii' ~ 'Rel. Abundance NN',
     response == 'ir' ~ 'Rel. Richness NN',
     response == 'pi' ~ "P(Invasion)"),
-    type = lut_vars[name])
+    type = lut_vars[name]) |>
+  dplyr::left_join(domain_metrics)
 
 # plotting the pdps ============================================================
 
-pdp_df |>
+p_pdp <- pdp_df |>
+  filter(n>40) |> # seeing how things change if we exclude domains with different numbers of sites
   group_by(site, rep, name, response) |>
-  mutate(value = scale(value),yhat = scale (yhat),
+  mutate(#value = scale(value),
+         yhat = scale (yhat),
          ) |>
   na.omit() |>
+  ungroup() |>
   filter(name %in% c('rumple', 'entropy', 'nspp_native', 'mean.max.canopy.ht')) |>
   mutate(name = case_when(
     name == 'rumple' ~ 'Rumple',
     name == 'entropy' ~ 'Entropy',
     name == 'nspp_native' ~ "Native Richness",
-    name == 'mean.max.canopy.ht' ~ "Max Canopy Height")) |>
+    name == 'mean.max.canopy.ht' ~ "Max Canopy Height") |>
+      fct_relevel(c('Entropy', "Rumple", "Max Canopy Height", "Native Richness"))) |>
+  dplyr::mutate(response = forcats::fct_relevel(response,
+                                    c('P(Invasion)',
+                                      "Rel. Richness NN",
+                                      "Rel. Abundance NN"))) |>
   ggplot(aes(x=value, y=yhat)) +
-  geom_line(aes(#color = site, 
-                group = paste(site,rep)),
-            alpha = 0.05) +
-  geom_smooth(#method = 'lm',
-     #aes(color = name)
-     color = 'red', se=F) +
+  geom_line(aes(group = paste(site,rep), color = site),
+            alpha = 0.2, key_glyph = 'rect') +
+  # geom_smooth(
+  #    color = 'black',
+  #    se=F) +
   geom_hline(yintercept = 0, lty = 3) +
   facet_grid(response~name, scales = 'free') +
-  scale_color_brewer(palette = "Set1") +
   ylab("Predicted Response (Scaled Values)") +
-  xlab("Predictor Variable (Scaled Values)") +
+  xlab("Predictor Variable") +
   scale_y_continuous(limits = c(-3, 3)) +
-  theme_bw() +
-  ggtitle('Within Domains') +
-  theme(#axis.text = element_blank(),
-        legend.title = element_blank(),
+  scale_color_brewer(palette = "Dark2", name = "Domain") +
+  theme_bw()+ 
+  guides(colour = guide_legend(nrow = 1)) +
+  ggtitle('B. Partial Dependence') +
+  theme(legend.title = element_blank(),
         axis.ticks = element_blank(),
         legend.position = 'bottom',#' c(.95,0.05),
-        legend.justification = c(.95,0.05))
+        legend.justification = c(.95,0.05)); p_pdp
 ggsave(filename = 'output/within_domain_pdps.png', width = 8, height = 6, bg = 'white')
+
+ggarrange(pfw, p_r2w, ncol = 2, nrow = 1, widths = c(3,1)) |>
+  ggarrange(p_pdp, nrow = 2, ncol = 1, heights = c(1.5, 3)) 
+
+ggsave(filename = 'output/within_domain_all_n40.png', width = 10, height = 10, bg = 'white')
+
 

@@ -1,5 +1,7 @@
-.libPaths(c("/users/mahoodal/ondemand/r_pkgs", .libPaths())) # this directory must already exist
-libpath <- '/users/mahoodal/ondemand/r_pkgs'
+pkg_dir <- "/scratch/project_2016646/r_pkgs"
+if(!dir.exists(pkg_dir)) dir.create(pkg_dir)
+.libPaths(c(pkg_dir, .libPaths()))
+libpath <- .libPaths()[1]
 
 # trying to do a good random forest analysis
 library(tidyverse)
@@ -260,7 +262,9 @@ rs_obj$results_ir <- map(rs_obj$splits, holdout_results_rr, mod_form_ir)
 save(rs_obj, file = 'data/rs_obj_n504.rda')
 # save(rs_obj, file = 'data/rs_obj.rda')
 
-# load("data/rs_obj.rda")
+# plot R2 and VIMP ==============================================================
+
+load("data/rs_obj_n504.rda")
 
 d_r2 <- bind_rows(
   rs_obj$results_ii |> bind_rows() |> dplyr::select(est = .estimate) |> mutate(respo = "C. RANN", metric = 'R2'),
@@ -276,23 +280,26 @@ summary_r2 <- d_r2 |>
   ungroup()
 
 p_r2 <- d_r2 |>
-  mutate(panel = 'D. Accuracy') |>
+  mutate(panel = 'Accuracy') |>
   ggplot(aes(x=respo, y=est, fill = metric)) +
   geom_boxplot() +
   facet_wrap(~panel) +
   ggtitle("_") +
+  xlab("_") +
   theme_bw() + 
   ylab("Estimate") +
   scale_y_continuous(limits = c(0,1)) +
-  theme(axis.title = element_blank(), title = element_text(color = 'white'),
+  theme(axis.title.y = element_blank(),
+        axis.title.x =  element_text(color = 'white'),
+        title = element_text(color = 'white'),
         legend.background = element_rect(fill=NA),
         legend.position = c(0,0),
         legend.justification = c(0,0)); p_r2
 # ggsave('output/r2_boxplot.png', width = 4, height = 4, bg = 'white')
 
-df_imp <- rs_obj$imps_pi |>  bind_rows() |> mutate(respo = 'A. P(Invasion)') |>
-  bind_rows(rs_obj$imps_ii |> bind_rows() |> mutate(respo = 'C. Rel. Abundance Non-Natives')) |>
-  bind_rows(rs_obj$imps_ir |> bind_rows() |> mutate(respo = 'B. Rel. Richness Non-Natives')) |>
+df_imp <- rs_obj$imps_pi |>  bind_rows() |> mutate(respo = 'P(Invasion)') |>
+  bind_rows(rs_obj$imps_ii |> bind_rows() |> mutate(respo = 'Rel. Abundance Non-Natives')) |>
+  bind_rows(rs_obj$imps_ir |> bind_rows() |> mutate(respo = 'Rel. Richness Non-Natives')) |>
   # bind_rows(rs_obj$imps_sn |> bind_rows() |> mutate(respo = 'E. Native Diversity')) |>
   # bind_rows(rs_obj$imps_nr |> bind_rows() |> mutate(respo = 'D. Native Richness')) |>
   group_by(respo, var) |>
@@ -312,17 +319,19 @@ df_imp <- rs_obj$imps_pi |>  bind_rows() |> mutate(respo = 'A. P(Invasion)') |>
          var = ifelse(var == 'shannon_native', "N Div", var),
          var = ifelse(nchar(var) == 3, str_to_upper(var), str_to_title(var)),
          var = ifelse(var == "Vertcv", 'Vert CV', var),
-         var = fct_reorder2(var, mean, cat))
+         var = fct_reorder2(var, mean, cat),
+         respo = fct_relevel(respo, c("P(Invasion)", 'Rel. Richness Non-Natives',
+                                      "Rel. Abundance Non-Natives")))
 
 pf <- df_imp |>
   ggplot(aes(x=mean, y=var, fill = cat)) +
   geom_bar(stat = 'identity', color = 'black') +
   facet_wrap(~respo, scales = 'free_x') +
   scale_fill_brewer(palette = "Dark2") +
-  ggtitle("Among Sites") +
+  ggtitle("A. Variable Importance and Accuracy for Continental Models") +
   xlab('Permutational Importance') +
   scale_x_continuous(breaks = pretty_breaks(n=3)) +
-  theme_bw()+
+  theme_bw() +
   theme(axis.title.y = element_blank(),
         # axis.text.x = element_blank(),
         # axis.title.x = element_blank(),
@@ -333,13 +342,12 @@ pf <- df_imp |>
         legend.justification = c(1,0))
 
 
-ggarrange(pf, p_r2, ncol = 2, nrow = 1, widths = c(3,1)) 
-ggsave("output/among_sites_imp_fig.png", width =10, height = 5, bg = 'white')
+# ggarrange(pf, p_r2, ncol = 2, nrow = 1, widths = c(3,1)) 
+# ggsave("output/among_sites_imp_fig.png", width =10, height = 5, bg = 'white')
 
 
-# still need to redo pdps
 
-# pdps - doing a loop
+# pdps - doing a loop ===========================================================
 
 load('data/rs_obj_n504.rda')
 rf_fit <- list()
@@ -401,49 +409,102 @@ pdp_df <- lapply(pdplist, function(x)dplyr::mutate(x, value = as.numeric(value))
     response == 'pi' ~ "P(Invasion)"),
     type = lut_vars[name])
 
-# do it from csv ===========================================================
+# pdps from from csv ===========================================================
 
 pdp_df <- read_csv('data/pdp_df_new_n504.csv') |> 
   mutate(response = case_when(
     response == 'ii' ~ 'Rel. Abundance NN',
     response == 'ir' ~ 'Rel. Richness NN',
     response == 'pi' ~ "P(Invasion)"),
-    type = lut_vars[name])
+    type = lut_vars[name])|>
+  dplyr::mutate(response = forcats::fct_relevel(response,
+                                                c('P(Invasion)',
+                                                  "Rel. Richness NN",
+                                                  "Rel. Abundance NN")))
 
-# plotting the pdps ============================================================
+# plotting the pdps - endogenous ============================================================
 
-pdp_df |>
+p_pd <- pdp_df |>
   group_by(rep, name, response) |>
-  mutate(value = scale(value),yhat = scale (yhat),
+  mutate(#value = scale(value),
+         yhat = scale (yhat),
   ) |>
   na.omit() |>
-  filter(name %in% c('rumple', 'entropy', 'nspp_native', 'mean.max.canopy.ht')) |>
+  filter(name %in% c('rumple', 'entropy', 'nspp_native', 'mean.max.canopy.ht',
+                     'minelev', 'tmax', 'map', 'latitude')) |>
+  ungroup() |>
+  mutate(yhat = ifelse(response == "P(Invasion)",(yhat + 2)/2, yhat)) |> # correcting to probability instead of predicting a class
   mutate(name = case_when(
     name == 'rumple' ~ 'Rumple',
     name == 'entropy' ~ 'Entropy',
     name == 'nspp_native' ~ "Native Richness",
-    name == 'mean.max.canopy.ht' ~ "Max Canopy Height")) |>
+    name == 'mean.max.canopy.ht' ~ "Max Height",
+    name == 'map' ~ 'MAP',
+    name == 'minelev' ~ "Elevation",
+    TRUE ~ stringr::str_to_title(name)) |>
+      fct_relevel(c("Entropy", "Rumple", 'Max Height', "Native Richness"))) |>
   ggplot(aes(x=value, y=yhat)) +
   geom_line(aes(#color = site, 
     group = paste(rep)),
     alpha = 0.55) +
-  geom_smooth(#method = 'lm',
-    #aes(color = name)
-    color = 'red', se=F) +
-  # geom_hline(yintercept = 0, lty = 3) +
   facet_grid(response~name, scales = 'free') +
   scale_color_brewer(palette = "Set1") +
   ylab("Predicted Response (Scaled Values)") +
-  xlab("Predictor Variable (Scaled Values)") +
+  xlab("Predictor Variable") +
   # scale_y_continuous(limits = c(-3, 3)) +
   theme_bw() +
-  ggtitle('Among Sites') +
+  ggtitle('B. Partial Dependence') +
+  theme(axis.text.y = element_blank(),
+    legend.title = element_blank(),
+    axis.ticks = element_blank(),
+    legend.position = 'bottom',#' c(.95,0.05),
+    legend.justification = c(.95,0.05));p_pd
+# ggsave(filename = 'output/among_site_pdps.png', width = 8, height = 6, bg = 'white')
+
+
+ggarrange(pf, p_r2, ncol = 2, nrow = 1, widths = c(3,1)) |>
+  ggarrange(p_pd, nrow = 2, ncol = 1, heights = c(2.5, 3)) 
+
+ggsave(filename = 'output/continental_all.png', width = 10, height = 10, bg = 'white')
+
+# plotting the pdps - exogenous ============================================================
+
+p_pdex <- pdp_df |>
+  group_by(rep, name, response) |>
+  mutate(#value = scale(value),
+    yhat = scale (yhat),
+  ) |>
+  na.omit() |>
+  filter(name %in% c('tmin', 'tmax', 'map', 'mat', "latitude", 'minelev')) |>
+  dplyr::mutate(name = lut_vars1[name] %>% str_sub(4, nchar(.))) |>
+  # mutate() |>
+  ggplot(aes(x=value, y=yhat)) +
+  geom_line(aes(#color = site, 
+    group = paste(rep)),
+    alpha = 0.55) +
+  # geom_smooth(#method = 'lm',
+  #   #aes(color = name)
+  #   color = 'red', se=F) +
+  # geom_hline(yintercept = 0, lty = 3) +
+  facet_grid(response~name, scales = 'free') +
+  scale_color_brewer(palette = "Set1") +
+  ylab("Predicted Response") +
+  xlab("Predictor Variable") +
+  # scale_y_continuous(limits = c(-3, 3)) +
+  theme_bw() +
+  ggtitle('Continental Model: Partial Dependence of Exogeneous predictors') +
   theme(#axis.text = element_blank(),
     legend.title = element_blank(),
     axis.ticks = element_blank(),
     legend.position = 'bottom',#' c(.95,0.05),
     legend.justification = c(.95,0.05))
-ggsave(filename = 'output/among_site_pdps.png', width = 8, height = 6, bg = 'white')
+ggsave(filename = 'output/continental_pdps_exogenous.png', width = 10, height = 6, bg = 'white')
+
+
+ggarrange(pf, p_r2, ncol = 2, nrow = 1, widths = c(3,1)) |>
+  ggarrange(p_pd, nrow = 2, ncol = 1, heights = c(1.5, 3)) 
+
+ggsave(filename = 'output/continental_exo.png', width = 10, height = 10, bg = 'white')
 
 # rumple entropy height nspp native ============================================
 
