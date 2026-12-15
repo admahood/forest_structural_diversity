@@ -145,7 +145,7 @@ mod_form_ir <- as.formula(paste("rer ~", paste(predlist, collapse = " + ")))
 mod_form_ii <- as.formula(paste("rel_cover_exotic ~", paste(predlist, collapse = " + ")))
 
 # splitting data ===============================================================
-rs_obj <- group_vfold_cv(drf, group = plotID,v=10 )
+rs_obj <- group_vfold_cv(drf, group = plotID, v=10 )
 
 # defining functions ===========================================================
 
@@ -245,7 +245,7 @@ get_imps <- function(fit) {
   as_tibble(fit$fit$variable.importance, rownames = 'var')
 }
 
-# doing the stuff= =============================================================
+# doing the stuff ==============================================================
 rs_obj$fits_pi <- map(rs_obj$splits, fit_mods_c, mod_form_pi)
 rs_obj$fits_ii <- map(rs_obj$splits, fit_mods_ri, mod_form_ii)
 rs_obj$fits_ir <- map(rs_obj$splits, fit_mods_rr, mod_form_ir)
@@ -462,10 +462,10 @@ p_pd <- pdp_df |>
 # ggsave(filename = 'output/among_site_pdps.png', width = 8, height = 6, bg = 'white')
 
 
-ggarrange(pf, p_r2, ncol = 2, nrow = 1, widths = c(3,1)) |>
+ggarrange(pf, p_r2, ncol = 2, nrow = 1, widths = c(3.1,1)) |>
   ggarrange(p_pd, nrow = 2, ncol = 1, heights = c(2.5, 3)) 
 
-ggsave(filename = 'output/continental_all.png', width = 10, height = 10, bg = 'white')
+ggsave(filename = 'output/continental_all.png', width = 14, height = 10, bg = 'white')
 
 # plotting the pdps - exogenous ============================================================
 

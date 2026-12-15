@@ -16,6 +16,7 @@ library(ggrepel)
 # library(topomicro)
 library(purrr)
 
+set.seed(123)
 
 lut_vars <- c("mean.max.canopy.ht"="Structure",
               "rumple"="Structure",
@@ -127,7 +128,7 @@ get_impz <- function(rs_obj){
 
 holdout_results_pi <- function(splits, mod_form){
   rf_fit <-
-    rand_forest(trees = 5000,
+    rand_forest(trees = 15000,
                 mtry = 10, min_n = 3) %>%
     set_engine("ranger") %>%
     set_mode("classification") %>%
@@ -142,7 +143,7 @@ holdout_results_pi <- function(splits, mod_form){
 
 holdout_results_rr <- function(splits, mod_form){
   rf_fit <-
-    rand_forest(trees = 5000, mtry=11, min_n = 4) %>%
+    rand_forest(trees = 15000, mtry=11, min_n = 4) %>%
     set_engine("ranger") %>%
     set_mode("regression") %>%
     set_args(sample.fraction = 0.793) |>
@@ -158,7 +159,7 @@ holdout_results_rr <- function(splits, mod_form){
 }
 holdout_results_ri <- function(splits, mod_form){
   rf_fit <-
-    rand_forest(trees = 5000, mtry = 12, min_n=2) %>%
+    rand_forest(trees = 15000, mtry = 12, min_n=2) %>%
     set_engine("ranger") %>%
     set_mode("regression") %>%
     set_args(sample.fraction = 0.874) |>
@@ -175,7 +176,7 @@ holdout_results_ri <- function(splits, mod_form){
 
 fit_mods_c <- function(splits, mod_form){
   rf_mod <- 
-    rand_forest(trees = 5000, mtry = 10, min_n = 3) %>% 
+    rand_forest(trees = 15000, mtry = 10, min_n = 3) %>% 
     set_engine("ranger", importance = 'permutation') %>% 
     set_args(sample.fraction = 0.582) |>
     set_mode("classification")
@@ -186,7 +187,7 @@ fit_mods_c <- function(splits, mod_form){
 
 fit_mods_rr <- function(splits, mod_form){
   rf_mod <- 
-    rand_forest(trees = 5000, mtry = 11, min_n = 4) %>% 
+    rand_forest(trees = 15000, mtry = 11, min_n = 4) %>% 
     set_engine("ranger", importance = 'permutation') |>
     set_args(sample.fraction = 0.793) %>% 
     set_mode("regression")
@@ -196,7 +197,7 @@ fit_mods_rr <- function(splits, mod_form){
 }
 fit_mods_ri <- function(splits, mod_form){
   rf_mod <- 
-    rand_forest(trees = 5000, mtry = 12, min_n = 2) %>% 
+    rand_forest(trees = 15000, mtry = 12, min_n = 2) %>% 
     set_engine("ranger", importance = 'permutation') |>
     set_args(sample.fraction = 0.874) %>% 
     set_mode("regression")
@@ -230,7 +231,12 @@ for(i in 1:length(sytes)){
   syte <- sytes[i]
   dddd <- drf |> dplyr::filter(domainID == syte)
   print(nrow(dddd))
-  if(nrow(dddd) >= 40){
+  
+  invaded <- pull(dddd, i_cat) |> table() |> as.data.frame() |>
+    dplyr::filter(Var1 == 1) |> pull(Freq)
+  print(paste('invaded:', invaded))
+  
+  if(nrow(dddd) >= 40 & invaded > 5){
     rs_obj <- group_vfold_cv(dddd, group = plotID, v=10)
     
     rs_obj$fits_pi <- map(rs_obj$splits, fit_mods_c, mod_form_pi)
@@ -305,7 +311,7 @@ pfw <- lapply(by_site_list, get_impz) |>
   ggplot(aes(y=var)) +
   geom_bar(aes(x=mean, fill = cat), stat= 'identity' , color = 'black') +
   facet_wrap(~respo, scales = 'free_x', nrow =1, ncol=3) +
-  ggtitle("A. Variable Importance and Accuracy for Within-Domain Models") +
+  ggtitle("A. Variable Importance for Within-Domain Models") +
   scale_fill_brewer(palette = "Dark2") +
   theme_bw() +
   scale_x_continuous(breaks = pretty_breaks(n=3)) +
@@ -322,38 +328,50 @@ pfw <- lapply(by_site_list, get_impz) |>
 # ggsave("output/within_site_importance.png", width = 7, height = 7)
 
 # r2 plot ======================================================================
+namezzz <- c()
+for(i in 1:5) namezzz[i] <- by_site_list[[i]]$splits[[1]]$data$domainID |> unique()
 
 d_r2w <- lapply(by_site_list, get_r2z) |>
-  bind_rows() |>
+  set_names(namezzz) |>
+  bind_rows(.id = 'domain') |>
   na.omit()|>
-  mutate(panel = 'Accuracy')
+  mutate(panel = 'Accuracy') |>
+  dplyr::filter(domain != 'D19')
 
 summary_r2w <- d_r2w |>
-  group_by(respo, metric) |>
+  group_by(domain, respo, metric) |>
   summarise(mean = mean(est),
             sd = sd(est)) |>
-  ungroup()
+  ungroup() |>
+  dplyr::mutate_if(is.numeric, round, 3) |>
+  dplyr::rename(response = respo) |>
+  dplyr::mutate(value = str_c(mean, " (", sd, ")")) |>
+  dplyr::select(-mean, -sd) |>
+  tidyr::pivot_wider(names_from = c(response, metric), values_from = value)
+
+readr::write_csv(summary_r2w, file = 'output/within_site_r2.csv')
 
 
 p_r2w <- d_r2w |>
   ggplot(aes(x=respo, y=est, fill = metric)) +
   geom_boxplot() +
-  facet_wrap(~panel) +
+  facet_grid(panel~domain) +
   ggtitle("_") +
   theme_bw() + 
   ylab("Estimate") +
+  ggtitle("B. Accuracy for Within-Domain Models") +
   xlab("_") +
   scale_y_continuous(limits = c(0,1)) +
   theme(axis.title.y = element_blank(),
         axis.title.x = element_text(color = 'white'),
-        title = element_text(color = 'white'),
+        # title = element_text(color = 'white'),
         legend.background = element_rect(fill=NA),
         legend.position = c(0,0),
         legend.justification = c(0,0)); p_r2w
 
 
-ggarrange(pfw, p_r2w, ncol = 2, nrow = 1, widths = c(3,1)) 
-ggsave("output/new_imp_fig_bottom.png", width =10, height = 5, bg = 'white')
+ggarrange(pfw, p_r2w, ncol = 1, nrow = 2) 
+ggsave("output/new_imp_fig_bottom.png", width =12, height = 10, bg = 'white')
 
 # getting the pdps =============================================================
 
@@ -442,16 +460,16 @@ p_pdp <- pdp_df |>
   scale_color_brewer(palette = "Dark2", name = "Domain") +
   theme_bw()+ 
   guides(colour = guide_legend(nrow = 1)) +
-  ggtitle('B. Partial Dependence') +
+  ggtitle('C. Partial Dependence') +
   theme(legend.title = element_blank(),
         axis.ticks = element_blank(),
         legend.position = 'bottom',#' c(.95,0.05),
         legend.justification = c(.95,0.05)); p_pdp
 ggsave(filename = 'output/within_domain_pdps.png', width = 8, height = 6, bg = 'white')
 
-ggarrange(pfw, p_r2w, ncol = 2, nrow = 1, widths = c(3,1)) |>
-  ggarrange(p_pdp, nrow = 2, ncol = 1, heights = c(1.5, 3)) 
+ggarrange(pfw, p_r2w, ncol = 1, nrow = 2, widths = c(3,1)) |>
+  ggarrange(p_pdp, nrow = 2, ncol = 1, heights = c(3, 3)) 
 
-ggsave(filename = 'output/within_domain_all_n40.png', width = 10, height = 10, bg = 'white')
+ggsave(filename = 'output/within_domain_all_n40.png', width = 12, height = 15, bg = 'white')
 
 
